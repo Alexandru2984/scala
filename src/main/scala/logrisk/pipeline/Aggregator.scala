@@ -114,15 +114,17 @@ object Aggregator {
 
       if (anomalousMethods.contains(entry.method)) addCapped(ipAnomalousMethods, ipHash, entry.method, 8)
 
-      val decodedPath = Try(URLDecoder.decode(entry.path, "UTF-8")).getOrElse(entry.path)
+      // Detection runs on the full request target (incl. query string), decoded,
+      // since most injection payloads live in the query string.
+      val decodedPath = Try(URLDecoder.decode(entry.rawPath, "UTF-8")).getOrElse(entry.rawPath)
       // JNDI/Log4Shell payloads commonly ride in the User-Agent and Referer too.
       val headerHaystack = s"$decodedPath ${entry.userAgent} ${entry.referer}"
 
-      if (sqliRegex.findFirstIn(decodedPath).isDefined) addCapped(ipSqliAttempts, ipHash, entry.path, 5)
-      if (xssRegex.findFirstIn(decodedPath).isDefined) addCapped(ipXssAttempts, ipHash, entry.path, 5)
-      if (traversalRegex.findFirstIn(decodedPath).isDefined) addCapped(ipTraversal, ipHash, entry.path, 5)
-      if (jndiRegex.findFirstIn(headerHaystack).isDefined) addCapped(ipJndi, ipHash, entry.path, 5)
-      if (cmdiRegex.findFirstIn(decodedPath).isDefined) addCapped(ipCmdi, ipHash, entry.path, 5)
+      if (sqliRegex.findFirstIn(decodedPath).isDefined) addCapped(ipSqliAttempts, ipHash, entry.rawPath, 5)
+      if (xssRegex.findFirstIn(decodedPath).isDefined) addCapped(ipXssAttempts, ipHash, entry.rawPath, 5)
+      if (traversalRegex.findFirstIn(decodedPath).isDefined) addCapped(ipTraversal, ipHash, entry.rawPath, 5)
+      if (jndiRegex.findFirstIn(headerHaystack).isDefined) addCapped(ipJndi, ipHash, entry.rawPath, 5)
+      if (cmdiRegex.findFirstIn(decodedPath).isDefined) addCapped(ipCmdi, ipHash, entry.rawPath, 5)
       if (sensitivePaths.exists(entry.path.contains)) addCapped(ipSensitivePaths, ipHash, entry.path, 5)
     }
 

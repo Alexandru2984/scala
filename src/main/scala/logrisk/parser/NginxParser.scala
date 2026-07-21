@@ -21,7 +21,8 @@ object NginxParser {
           val status = statusStr.toInt
           val bytes = if (bytesStr == "-") 0L else bytesStr.toLong
           
-          // Strip query string for safety
+          // Keep the full target for threat detection, and a query-stripped
+          // variant for endpoint aggregation.
           val path = pathWithQuery.takeWhile(_ != '?')
 
           LogEntry(
@@ -29,6 +30,7 @@ object NginxParser {
             remoteAddr = ip,
             method = method,
             path = path,
+            rawPath = pathWithQuery,
             status = status,
             bodyBytes = bytes,
             referer = referer,

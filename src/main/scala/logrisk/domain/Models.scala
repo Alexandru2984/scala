@@ -9,7 +9,8 @@ case class LogEntry(
   timestamp: Instant,
   remoteAddr: String,
   method: String,
-  path: String,
+  path: String,     // query string stripped — used for endpoint aggregation
+  rawPath: String,  // full request target incl. query — used for threat detection
   status: Int,
   bodyBytes: Long,
   referer: String,
