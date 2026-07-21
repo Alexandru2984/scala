@@ -14,20 +14,20 @@ object Main extends IOApp.Simple {
 
   def run: IO[Unit] = {
     val config = Config.load()
-    
-    val publicRoutes = Routes.publicRoutes(config)
-    val protectedApi = Auth.withAuth(config)(Routes.protectedApiRoutes(config))
-    val dashboard = Auth.withAuth(config)(Routes.dashboardRoutes())
-    val static = Routes.staticRoutes() // let static be public or protected, better public so css loads, or protected
 
-    // We protect the static assets too if we want, but usually it's fine.
-    // Dashboard handles index.html and report.html
-    val httpApp = (publicRoutes <+> dashboard <+> static <+> protectedApi).orNotFound
+    val publicRoutes = Routes.publicRoutes(config)
+    val static = Routes.staticRoutes()
 
     for {
       _ <- IO.println(s"Starting Scala LogRisk Pipeline in ${config.appEnv}")
       _ <- ReportRepository.init(config.maxReports)
-      
+      auth <- Auth.create(config)
+
+      // Auth-protected routes are composed LAST: the auth wrapper responds to
+      // every request that reaches it, so public + static must be tried first.
+      protectedRoutes = auth.withAuth(Routes.dashboardRoutes() <+> Routes.protectedApiRoutes(config))
+      httpApp = (publicRoutes <+> static <+> protectedRoutes).orNotFound
+
       server = EmberServerBuilder
         .default[IO]
         .withHost(Ipv4Address.fromString(config.appHost).getOrElse(ipv4"127.0.0.1"))

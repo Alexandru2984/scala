@@ -13,6 +13,7 @@ import java.time.Instant
 import java.util.UUID
 import scala.concurrent.duration.*
 import io.circe.syntax.*
+import io.circe.Json
 import doobie.implicits.*
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
@@ -34,21 +35,31 @@ object Scheduler {
     }
   }
 
+  /** Only http/https webhooks are allowed, to avoid SSRF via file:/gopher:/etc. */
+  private def isAllowedWebhook(url: String): Boolean =
+    try {
+      val scheme = URI.create(url).getScheme
+      scheme != null && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+    } catch { case _: Throwable => false }
+
   def sendWebhookAlert(webhookUrl: String, riskEvents: List[RiskEvent]): IO[Unit] = IO.blocking {
-    if (webhookUrl.nonEmpty && riskEvents.exists(r => r.severity == "critical" || r.severity == "high")) {
+    val hasAlert = riskEvents.exists(r => r.severity == "critical" || r.severity == "high")
+    if (webhookUrl.nonEmpty && isAllowedWebhook(webhookUrl) && hasAlert) {
       val criticals = riskEvents.count(_.severity == "critical")
       val highs = riskEvents.count(_.severity == "high")
-      
-      val text = s"🚨 **LogRisk Alert** 🚨\\nDetected **$criticals Critical** and **$highs High** risk events in the latest log analysis.\\nPlease check the dashboard for details."
-      val json = s"""{"content": "$text"}"""
-      
+
+      val text = s"🚨 LogRisk Alert 🚨\nDetected $criticals Critical and $highs High risk events in the latest log analysis.\nPlease check the dashboard for details."
+      // Build the JSON with circe so the payload is always well-formed and escaped.
+      val json = Json.obj("content" -> Json.fromString(text)).noSpaces
+
       val client = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build()
       val request = HttpRequest.newBuilder()
         .uri(URI.create(webhookUrl))
+        .timeout(java.time.Duration.ofSeconds(10))
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(json))
         .build()
-      
+
       client.send(request, HttpResponse.BodyHandlers.ofString())
     }
   }.attempt.void

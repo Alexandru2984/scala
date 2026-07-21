@@ -41,13 +41,17 @@ object Routes {
       Scheduler.runAnalysis(config, "manual").flatMap(_ => Ok("""{"status":"analysis_started"}"""))
       
     case req @ POST -> Root / "api" / "analyze" / "sample" =>
-      req.as[String].flatMap { body =>
-        if (body.length > config.maxSampleBytes) {
-          BadRequest("Sample too large")
+      val maxBytes = config.maxSampleBytes
+      // Read at most maxBytes+1 from the body stream so an oversized payload is
+      // rejected without ever buffering the whole thing into memory.
+      req.body.take(maxBytes.toLong + 1).compile.toVector.flatMap { bytes =>
+        if (bytes.length > maxBytes) {
+          BadRequest("""{"error":"Sample too large"}""")
         } else {
+          val body = new String(bytes.toArray, java.nio.charset.StandardCharsets.UTF_8)
           val lines = body.split("\n").toList
           val entries = lines.flatMap(NginxParser.parseLine)
-          
+
           val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret)
           
           val start = entries.map(_.timestamp).minOption.getOrElse(Instant.now())

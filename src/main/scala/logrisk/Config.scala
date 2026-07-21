@@ -27,20 +27,32 @@ object Config {
     def getEnv(key: String, default: String = ""): String =
       sys.env.getOrElse(key, System.getProperty(key, default))
 
+    // Tolerant parsing: a malformed value falls back to the default instead of
+    // crashing the whole process on startup.
+    def getInt(key: String, default: Int): Int =
+      getEnv(key, default.toString).trim.toIntOption.getOrElse(default)
+
+    def getBool(key: String, default: Boolean): Boolean =
+      getEnv(key, default.toString).trim.toLowerCase match {
+        case "true" | "1" | "yes" | "on"  => true
+        case "false" | "0" | "no" | "off" => false
+        case _                            => default
+      }
+
     AppConfig(
       appEnv = getEnv("APP_ENV", "production"),
       appHost = getEnv("APP_HOST", "127.0.0.1"),
-      appPort = getEnv("APP_PORT", "8080").toInt,
+      appPort = getInt("APP_PORT", 8080),
       appBaseUrl = getEnv("APP_BASE_URL", "http://127.0.0.1:8080"),
       authUsername = getEnv("AUTH_USERNAME", "admin"),
       authPasswordHash = getEnv("AUTH_PASSWORD_HASH", ""),
       logInputPaths = getEnv("LOG_INPUT_PATHS", "/var/log/nginx/access.log"),
-      analysisIntervalMinutes = getEnv("ANALYSIS_INTERVAL_MINUTES", "15").toInt,
-      maxSampleBytes = getEnv("MAX_SAMPLE_BYTES", "262144").toInt,
-      storeRawLogs = getEnv("STORE_RAW_LOGS", "false").toBoolean,
-      anonymizeIps = getEnv("ANONYMIZE_IPS", "true").toBoolean,
-      ipHashSecret = getEnv("IP_HASH_SECRET", "secret"),
-      maxReports = getEnv("MAX_REPORTS", "100").toInt,
+      analysisIntervalMinutes = math.max(1, getInt("ANALYSIS_INTERVAL_MINUTES", 15)),
+      maxSampleBytes = math.max(1024, getInt("MAX_SAMPLE_BYTES", 262144)),
+      storeRawLogs = getBool("STORE_RAW_LOGS", false),
+      anonymizeIps = getBool("ANONYMIZE_IPS", true),
+      ipHashSecret = getEnv("IP_HASH_SECRET", "change-me-in-env"),
+      maxReports = math.max(1, getInt("MAX_REPORTS", 100)),
       alertWebhookUrl = getEnv("ALERT_WEBHOOK_URL", "")
     )
   }
