@@ -34,6 +34,27 @@ object ReportRepository {
       )
     """.update.run
 
+  // Tracks how far into each log file we have already read, so scheduled runs
+  // only process new lines instead of re-scanning the whole file every time.
+  val initOffsetsSchema: ConnectionIO[Int] =
+    sql"""
+      CREATE TABLE IF NOT EXISTS log_offsets (
+        path TEXT PRIMARY KEY,
+        byte_offset INTEGER NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    """.update.run
+
+  def getOffset(path: String): ConnectionIO[Option[Long]] =
+    sql"SELECT byte_offset FROM log_offsets WHERE path = $path".query[Long].option
+
+  def setOffset(path: String, offset: Long): ConnectionIO[Int] =
+    sql"""
+      INSERT INTO log_offsets (path, byte_offset, updated_at)
+      VALUES ($path, $offset, ${Instant.now().toString})
+      ON CONFLICT(path) DO UPDATE SET byte_offset = $offset, updated_at = ${Instant.now().toString}
+    """.update.run
+
   def insert(report: Report): ConnectionIO[Int] =
     sql"""
       INSERT INTO reports (
@@ -87,6 +108,6 @@ object ReportRepository {
     """.update.run
 
   def init(maxReports: Int): IO[Unit] = {
-    (initSchema *> cleanup(maxReports)).transact(transactor).void
+    (initSchema *> initOffsetsSchema *> cleanup(maxReports)).transact(transactor).void
   }
 }

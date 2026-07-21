@@ -8,7 +8,7 @@ import logrisk.parser.NginxParser
 import logrisk.pipeline.Aggregator
 import logrisk.storage.ReportRepository
 import fs2.io.file.{Files, Path}
-import fs2.text
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.util.UUID
 import scala.concurrent.duration.*
@@ -20,18 +20,46 @@ import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 
 object Scheduler {
 
-  def processLogFile(pathStr: String, ipHashSecret: String): IO[List[LogEntry]] = {
+  private val ChunkSize = 64 * 1024
+  // On the very first sighting of a file we look back at most this many bytes,
+  // so we never load a multi-GB historical log into memory in one shot.
+  private val InitialLookbackBytes = 10L * 1024 * 1024
+  // Hard cap on how much we read in a single run, bounding memory usage.
+  private val MaxWindowBytes = 32L * 1024 * 1024
+
+  /**
+   * Reads only the log lines added since `lastOffset` and returns the parsed
+   * entries together with the new byte offset to persist. Handles log rotation
+   * (file shrank -> restart at 0) and partial trailing lines (only consume up to
+   * the last newline, leaving an incomplete line for the next run).
+   */
+  def readNewEntries(pathStr: String, lastOffset: Option[Long]): IO[(List[LogEntry], Long)] = {
     val path = Path(pathStr)
-    Files[IO].exists(path).flatMap { exists =>
-      if (exists) {
-        Files[IO].readUtf8Lines(path)
-          .map(NginxParser.parseLine)
-          .unNone
-          .compile
-          .toList
-      } else {
-        IO.pure(List.empty[LogEntry])
-      }
+    Files[IO].exists(path).flatMap {
+      case false => IO.pure((List.empty[LogEntry], lastOffset.getOrElse(0L)))
+      case true =>
+        Files[IO].size(path).flatMap { size =>
+          val rawStart = lastOffset match {
+            case None                    => math.max(0L, size - InitialLookbackBytes)
+            case Some(off) if off > size => 0L // rotated or truncated
+            case Some(off)               => off
+          }
+          val start = if (size - rawStart > MaxWindowBytes) size - MaxWindowBytes else rawStart
+          if (start >= size) {
+            IO.pure((List.empty[LogEntry], size))
+          } else {
+            Files[IO].readRange(path, ChunkSize, start, size).compile.to(Array).map { bytes =>
+              val lastNewline = bytes.lastIndexOf('\n'.toByte)
+              if (lastNewline < 0) {
+                (List.empty[LogEntry], start) // no complete line yet
+              } else {
+                val text = new String(bytes, 0, lastNewline + 1, StandardCharsets.UTF_8)
+                val entries = text.split("\n").iterator.flatMap(NginxParser.parseLine).toList
+                (entries, start + lastNewline + 1)
+              }
+            }
+          }
+        }
     }
   }
 
@@ -65,14 +93,21 @@ object Scheduler {
   }.attempt.void
 
   def runAnalysis(config: AppConfig, sourceName: String = "scheduled"): IO[Unit] = {
-    val paths = config.logInputPaths.split(",").map(_.trim).toList
-    
+    val paths = config.logInputPaths.split(",").map(_.trim).filter(_.nonEmpty).toList
+
     for {
       _ <- IO.println(s"Starting analysis for paths: $paths")
-      entriesNested <- paths.traverse(p => processLogFile(p, config.ipHashSecret))
-      entries = entriesNested.flatten
-      
-      _ <- IO.println(s"Parsed ${entries.size} valid log entries.")
+      // Read each file incrementally and persist its new offset.
+      results <- paths.traverse { p =>
+        ReportRepository.getOffset(p).transact(ReportRepository.transactor).flatMap { off =>
+          readNewEntries(p, off).flatTap { case (_, newOffset) =>
+            ReportRepository.setOffset(p, newOffset).transact(ReportRepository.transactor)
+          }
+        }
+      }
+      entries = results.flatMap(_._1)
+
+      _ <- IO.println(s"Parsed ${entries.size} new log entries.")
       
       _ <- if (entries.nonEmpty) {
         val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret)
