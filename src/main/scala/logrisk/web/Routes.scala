@@ -134,7 +134,5 @@ object Routes {
   def dashboardRoutes(): HttpRoutes[IO] = HttpRoutes.of[IO] {
     case request @ GET -> Root =>
       StaticFile.fromResource("/public/index.html", Some(request)).getOrElseF(NotFound())
-    case request @ GET -> Root / "report" / id =>
-      StaticFile.fromResource("/public/report.html", Some(request)).getOrElseF(NotFound())
   }
 }
