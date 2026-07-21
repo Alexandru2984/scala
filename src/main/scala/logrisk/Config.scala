@@ -14,7 +14,11 @@ case class AppConfig(
   anonymizeIps: Boolean,
   ipHashSecret: String,
   maxReports: Int,
-  alertWebhookUrl: String
+  alertWebhookUrl: String,
+  risk404Threshold: Int,
+  riskBurstThreshold: Int,
+  riskAuthFailThreshold: Int,
+  riskScannerThreshold: Int
 )
 
 object Config {
@@ -53,7 +57,11 @@ object Config {
       anonymizeIps = getBool("ANONYMIZE_IPS", true),
       ipHashSecret = getEnv("IP_HASH_SECRET", "change-me-in-env"),
       maxReports = math.max(1, getInt("MAX_REPORTS", 100)),
-      alertWebhookUrl = getEnv("ALERT_WEBHOOK_URL", "")
+      alertWebhookUrl = getEnv("ALERT_WEBHOOK_URL", ""),
+      risk404Threshold = math.max(1, getInt("RISK_404_THRESHOLD", 20)),
+      riskBurstThreshold = math.max(1, getInt("RISK_BURST_THRESHOLD", 1000)),
+      riskAuthFailThreshold = math.max(1, getInt("RISK_AUTHFAIL_THRESHOLD", 5)),
+      riskScannerThreshold = math.max(1, getInt("RISK_SCANNER_THRESHOLD", 15))
     )
   }
 }

@@ -3,11 +3,13 @@ package logrisk.web
 import cats.effect.IO
 import io.circe.generic.auto.*
 import io.circe.syntax.*
+import io.circe.Json
+import org.typelevel.ci.CIString
 import logrisk.AppConfig
 import logrisk.domain.*
 import logrisk.jobs.Scheduler
 import logrisk.parser.NginxParser
-import logrisk.pipeline.Aggregator
+import logrisk.pipeline.{Aggregator, RiskThresholds}
 import logrisk.storage.ReportRepository
 import org.http4s.*
 import org.http4s.circe.*
@@ -22,9 +24,15 @@ object Routes {
   implicit val reportEncoder: EntityEncoder[IO, Report] = jsonEncoderOf[IO, Report]
   implicit val reportListEncoder: EntityEncoder[IO, List[Report]] = jsonEncoderOf[IO, List[Report]]
 
+  private def decodeRisks(json: String): List[RiskEvent] =
+    io.circe.parser.decode[List[RiskEvent]](json).getOrElse(Nil)
+
   def publicRoutes(config: AppConfig): HttpRoutes[IO] = HttpRoutes.of[IO] {
     case GET -> Root / "health" =>
       Ok("""{"status":"ok","service":"scala-logrisk-pipeline"}""")
+
+    case GET -> Root / "api" / "version" =>
+      Ok("""{"name":"scala-logrisk-pipeline","version":"0.1.0"}""")
   }
 
   def protectedApiRoutes(config: AppConfig): HttpRoutes[IO] = HttpRoutes.of[IO] {
@@ -35,6 +43,46 @@ object Routes {
       ReportRepository.getById(id).transact(ReportRepository.transactor).flatMap {
         case Some(report) => Ok(report)
         case None => NotFound()
+      }
+
+    case GET -> Root / "api" / "reports" / id / "export" =>
+      ReportRepository.getById(id).transact(ReportRepository.transactor).flatMap {
+        case Some(report) =>
+          Ok(report).map(_.putHeaders(
+            Header.Raw(CIString("Content-Disposition"), s"""attachment; filename="report_$id.json"""")
+          ))
+        case None => NotFound()
+      }
+
+    case DELETE -> Root / "api" / "reports" / id =>
+      ReportRepository.deleteById(id).transact(ReportRepository.transactor).flatMap { n =>
+        if (n > 0) Ok("""{"status":"deleted"}""") else NotFound()
+      }
+
+    case GET -> Root / "api" / "summary" =>
+      ReportRepository.getAll().transact(ReportRepository.transactor).flatMap { reports =>
+        val allEvents = reports.flatMap(r => decodeRisks(r.riskEventsJson))
+        val bySeverity = allEvents.groupBy(_.severity).view.mapValues(_.size).toMap
+        // Chronological trend for time-series charting.
+        val trend = reports.reverse.map { r =>
+          val risks = decodeRisks(r.riskEventsJson)
+          val high = risks.count(e => e.severity == "high" || e.severity == "critical")
+          Json.obj(
+            "analyzedAt"    -> Json.fromString(r.analyzedAt.toString),
+            "totalRequests" -> Json.fromInt(r.totalRequests),
+            "highRisk"      -> Json.fromInt(high)
+          )
+        }
+        val summary = Json.obj(
+          "totalReports"       -> Json.fromInt(reports.size),
+          "totalRequests"      -> Json.fromLong(reports.map(_.totalRequests.toLong).sum),
+          "totalUniqueClients" -> Json.fromLong(reports.map(_.uniqueClients.toLong).sum),
+          "totalRiskEvents"    -> Json.fromInt(allEvents.size),
+          "severityCounts"     -> bySeverity.asJson,
+          "latestAnalyzedAt"   -> reports.headOption.map(_.analyzedAt.toString).map(Json.fromString).getOrElse(Json.Null),
+          "trend"              -> Json.arr(trend*)
+        )
+        Ok(summary)
       }
 
     case POST -> Root / "api" / "analyze" =>
@@ -52,7 +100,8 @@ object Routes {
           val lines = body.split("\n").toList
           val entries = lines.flatMap(NginxParser.parseLine)
 
-          val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret)
+          val thresholds = RiskThresholds(config.risk404Threshold, config.riskBurstThreshold, config.riskAuthFailThreshold, config.riskScannerThreshold)
+          val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret, thresholds)
           
           val start = entries.map(_.timestamp).minOption.getOrElse(Instant.now())
           val end = entries.map(_.timestamp).maxOption.getOrElse(Instant.now())

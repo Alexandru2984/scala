@@ -99,6 +99,9 @@ object ReportRepository {
        }
        .option
 
+  def deleteById(id: String): ConnectionIO[Int] =
+    sql"DELETE FROM reports WHERE id = $id".update.run
+
   def cleanup(maxReports: Int): ConnectionIO[Int] =
     sql"""
       DELETE FROM reports

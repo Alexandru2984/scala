@@ -5,7 +5,7 @@ import cats.syntax.all.*
 import logrisk.{Config, AppConfig}
 import logrisk.domain.{LogEntry, Report, RiskEvent}
 import logrisk.parser.NginxParser
-import logrisk.pipeline.Aggregator
+import logrisk.pipeline.{Aggregator, RiskThresholds}
 import logrisk.storage.ReportRepository
 import fs2.io.file.{Files, Path}
 import java.nio.charset.StandardCharsets
@@ -110,8 +110,9 @@ object Scheduler {
       _ <- IO.println(s"Parsed ${entries.size} new log entries.")
       
       _ <- if (entries.nonEmpty) {
-        val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret)
-        
+        val thresholds = RiskThresholds(config.risk404Threshold, config.riskBurstThreshold, config.riskAuthFailThreshold, config.riskScannerThreshold)
+        val (topEndpoints, statusBreakdown, suspiciousAgents, riskEvents) = Aggregator.aggregate(entries, config.ipHashSecret, thresholds)
+
         val start = entries.map(_.timestamp).minOption.getOrElse(Instant.now())
         val end = entries.map(_.timestamp).maxOption.getOrElse(Instant.now())
         val uniqueClients = entries.map(e => Aggregator.hashIp(e.remoteAddr, config.ipHashSecret)).toSet.size
