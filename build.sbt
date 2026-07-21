@@ -21,7 +21,8 @@ lazy val root = (project in file("."))
       "ch.qos.logback"   % "logback-classic"     % "1.4.14",
       "io.github.cdimascio" % "java-dotenv"      % "5.2.2",
       "co.fs2"          %% "fs2-io"              % "3.9.4",
-      "org.mindrot"      % "jbcrypt"             % "0.4"
+      "org.mindrot"      % "jbcrypt"             % "0.4",
+      "org.scalameta"   %% "munit"               % "1.0.0" % Test
     )
   )
 

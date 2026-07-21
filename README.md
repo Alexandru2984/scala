@@ -4,24 +4,27 @@ A compact log intelligence pipeline and web application that consumes Nginx acce
 
 ## Features
 
-- **Dashboard:** Modern dark UI showing key log statistics.
-- **Log Input Modes:** Read from configured filesystem paths or analyze pasted samples.
-- **Log Parsing:** Parses standard Nginx combined log format.
-- **Aggregation Pipeline:** Computes top endpoints, status code breakdown, and suspicious user agents.
-- **Risk Scoring:** Detects high 404 counts, burst traffic, and sensitive path probing.
-- **Reports:** Compact report storage using SQLite.
+- **Dashboard:** Responsive, mobile-friendly UI with light/dark theme.
+- **Overview & Trends:** Summary tiles plus a time-series trend of traffic and high-risk events across reports.
+- **Log Input Modes:** Read from configured filesystem paths, or analyze pasted samples.
+- **Incremental Parsing:** Only new log lines are read on each run (byte-offset tracking), so memory stays bounded and risk thresholds apply per window instead of over the whole file.
+- **Log Parsing:** Standard Nginx combined log format.
+- **Aggregation Pipeline:** Top endpoints, status-code breakdown, suspicious user agents.
+- **Risk Scoring & Detections:** High 404 counts, burst traffic, sensitive-path probing, endpoint scanning, authentication brute-force, SQL injection, XSS, path traversal, Log4Shell/JNDI, command injection, and anomalous HTTP methods.
+- **Reports:** Compact report storage using SQLite, with export and delete.
+- **Alerting:** Optional webhook alert on critical/high events.
 - **Background Job:** Runs analysis automatically every N minutes.
-- **Authentication:** Protected dashboard via HTTP Basic Auth.
+- **Authentication:** Dashboard protected by HTTP Basic Auth with brute-force rate limiting.
 - **Privacy:** Client IPs are hashed/anonymized by default using a salt. Raw logs are not stored.
 
 ## Stack
 
 - **Backend:** Scala 3, http4s, Cats Effect, Circe, Doobie (SQLite).
-- **Frontend:** Vanilla HTML/CSS/JS with Chart.js support.
+- **Frontend:** Vanilla HTML/CSS/JS with a self-hosted Chart.js (no external CDNs — works under a strict `default-src 'self'` CSP).
 
 ## How to Build
 
-Requirements: Java 21, sbt.
+Requirements: Java 21+, sbt.
 
 ```bash
 sbt assembly
@@ -30,36 +33,49 @@ The output jar will be in `target/scala-3.3.3/scala-logrisk-pipeline-assembly-0.
 
 ## How to Run
 
-You can run the app with the generated jar:
 ```bash
 java -jar target/scala-3.3.3/scala-logrisk-pipeline-assembly-0.1.0.jar
 ```
 
-Ensure the `.env` file is present in the working directory before starting the application.
+Copy `.env.example` to `.env` and fill in the values before starting.
+
+## Testing
+
+```bash
+sbt test
+```
 
 ## Environment Variables
 
-See the `.env` file for the full list of configuration options. Important variables:
-- `APP_PORT`: The local port to bind to (default: 8080).
-- `AUTH_USERNAME`: Dashboard username.
-- `AUTH_PASSWORD_HASH`: BCrypt hash of the dashboard password.
-- `LOG_INPUT_PATHS`: Comma-separated list of Nginx log paths to analyze (e.g., `/var/log/nginx/access.log`).
-- `ANONYMIZE_IPS`: Set to `true` to hash IPs before aggregation and storage.
-- `IP_HASH_SECRET`: The salt used for hashing IPs.
+See `.env.example` for the full list. Important variables:
+- `APP_PORT` — local port to bind (default: 8080).
+- `AUTH_USERNAME` / `AUTH_PASSWORD_HASH` — dashboard credentials (bcrypt hash).
+- `LOG_INPUT_PATHS` — comma-separated Nginx log paths to analyze.
+- `ANONYMIZE_IPS` / `IP_HASH_SECRET` — IP anonymization salt.
+- `ALERT_WEBHOOK_URL` — optional http(s) webhook for alerts.
+- `RISK_404_THRESHOLD`, `RISK_BURST_THRESHOLD`, `RISK_AUTHFAIL_THRESHOLD`, `RISK_SCANNER_THRESHOLD` — detection thresholds.
 
 ## API Endpoints
 
-- `GET /health` - Public health check.
-- `GET /` - Protected dashboard.
-- `GET /api/reports` - List recent reports.
-- `GET /api/reports/{id}` - Get a specific report.
-- `POST /api/analyze` - Trigger background log analysis.
-- `POST /api/analyze/sample` - Analyze a pasted sample (max size enforced).
+Public:
+- `GET /health` — health check.
+- `GET /api/version` — build/version info.
+
+Protected (HTTP Basic Auth):
+- `GET /` — dashboard.
+- `GET /api/reports` — list recent reports.
+- `GET /api/reports/{id}` — get a specific report.
+- `GET /api/reports/{id}/export` — download a report as JSON.
+- `DELETE /api/reports/{id}` — delete a report.
+- `GET /api/summary` — aggregate stats, severity counts, and trend series.
+- `POST /api/analyze` — trigger analysis of the configured log paths.
+- `POST /api/analyze/sample` — analyze a pasted sample (size-limited).
 
 ## Security and Privacy
 
-This application is designed to be a safe, focused intelligence layer. 
-- It does not store raw log lines, only aggregated metrics and specific risk event evidence.
+- Credentials are verified **before** any protected handler runs, so unauthenticated requests never trigger analysis or database writes.
+- Failed logins are rate-limited per client.
+- It does not store raw log lines, only aggregated metrics and specific risk-event evidence.
 - Client IPs are one-way hashed by default.
-- Path traversal and arbitrary file access are prevented; the background job only reads files explicitly configured in `LOG_INPUT_PATHS`.
-- Report database is kept compact by automatically cleaning up old entries.
+- The background job only reads files explicitly configured in `LOG_INPUT_PATHS`.
+- The report database is kept compact by automatically cleaning up old entries.
