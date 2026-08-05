@@ -71,14 +71,19 @@ final class Auth private (config: AppConfig, failures: Ref[IO, Map[String, Auth.
       val active = current.get(key).filter(a => now - a.windowStart < WindowMillis)
       if (active.exists(_.count >= MaxFailures)) {
         IO.pure(Left(tooManyRequests))
-      } else if (credentialsValid(req)) {
-        failures.update(_ - key).as(Right(()))
-      } else {
-        val next = active match {
-          case Some(a) => a.copy(count = a.count + 1)
-          case None    => Attempt(1, now)
-        }
-        failures.update(_ + (key -> next)).as(Left(challenge))
+      } else req.headers.get[Authorization] match {
+        case None =>
+          IO.pure(Left(challenge))
+        case Some(_) =>
+          if (credentialsValid(req)) {
+            failures.update(_ - key).as(Right(()))
+          } else {
+            val next = active match {
+              case Some(a) => a.copy(count = a.count + 1)
+              case None    => Attempt(1, now)
+            }
+            failures.update(_ + (key -> next)).as(Left(challenge))
+          }
       }
     }
   }
