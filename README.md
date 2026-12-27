@@ -79,3 +79,7 @@ Protected (HTTP Basic Auth):
 - Client IPs are one-way hashed by default.
 - The background job only reads files explicitly configured in `LOG_INPUT_PATHS`.
 - The report database is kept compact by automatically cleaning up old entries.
+
+## Production runtime identity
+
+The production service runs as the non-login system user `svc-scala`. Install `deploy/97-scala-logrisk-canary-identity.conf` under `/etc/systemd/system/scala-logrisk-canary.service.d/97-runtime-identity.conf` when provisioning the service. Grant read access to its own configuration and read/write access to its data directory. The explicit adm group is required to read the Nginx telemetry input. Keep the existing application backup identity and ensure its required access to state files is preserved.
